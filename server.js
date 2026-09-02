@@ -3,64 +3,81 @@ import express from "express";
 import mongoose from "mongoose";
 import cors from "cors";
 import dotenv from "dotenv";
+import multer from "multer";
 import blogRoutes from "./routes/blogroutes.js";
+import authRoutes from "./routes/authRoutes.js";
+import { getSitemap, getRobots } from "./routes/seoRoutes.js";
 
 dotenv.config();
+dotenv.config({ path: ".env.local" });
+
 const app = express();
 
-// 1. LOGGER - MUST BE FIRST
 app.use((req, res, next) => {
   console.log(`[${new Date().toISOString()}] ${req.method} ${req.originalUrl}`);
   next();
 });
 
-// 2. CORS - Configure for production
-app.use(cors({
-  origin: [
-    'http://localhost:3000',
-    'https://www.samirbogati.com.np',
-    'https://samirbogati.com.np'
-  ],
-  credentials: true
-}));
+const allowedOrigins = [
+  "http://localhost:3000",
+  "http://localhost:3001",
+  "https://www.samirbogati.com.np",
+  "https://samirbogati.com.np",
+  "https://blog-backend-final-phi.vercel.app",
+];
 
-// 3. Body parser
-app.use(express.json());
-app.use('/uploads', express.static('uploads'));
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
+      return callback(new Error("Not allowed by CORS"));
+    },
+    credentials: true,
+    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+  })
+);
 
-// 4. DEBUG ROUTES
+app.use(express.json({ limit: "12mb" }));
+app.use(express.urlencoded({ extended: true, limit: "12mb" }));
+app.use("/uploads", express.static("uploads"));
+
 app.get("/", (req, res) => {
-    res.send("API is running!");
+  res.send("API is running!");
 });
 
-app.post("/api/blogs", (req, res, next) => {
-    console.log("!!! EXPLICIT POST /api/blogs MATCHED !!!");
-    next(); 
-});
+app.get("/sitemap.xml", getSitemap);
+app.get("/robots.txt", getRobots);
 
-// 5. API Routes
+app.use("/api/auth", authRoutes);
 app.use("/api/blogs", blogRoutes);
 
-// Catch-all 404
-app.use((req, res) => {
-    console.log(`[FALLBACK] 404 for ${req.method} ${req.originalUrl}`);
-    res.status(404).json({ 
-      error: "Not Found",
-      message: `No route found for ${req.method} ${req.originalUrl}`
-    });
+app.use((err, req, res, next) => {
+  if (err instanceof multer.MulterError || err?.message?.includes("Only image")) {
+    return res.status(400).json({ message: err.message });
+  }
+  if (err?.message === "Not allowed by CORS") {
+    return res.status(403).json({ message: err.message });
+  }
+  next(err);
 });
 
-// MongoDB connection
-mongoose.connect(process.env.MONGO_URL || process.env.MONGO_URI)
-  .then(() => console.log("MongoDB connected"))
-  .catch(err => console.error("MongoDB error:", err));
+app.use((req, res) => {
+  console.log(`[FALLBACK] 404 for ${req.method} ${req.originalUrl}`);
+  res.status(404).json({
+    error: "Not Found",
+    message: `No route found for ${req.method} ${req.originalUrl}`,
+  });
+});
 
-// Start server (only in development, Vercel handles this in production)
+mongoose
+  .connect(process.env.MONGO_URL || process.env.MONGO_URI)
+  .then(() => console.log("MongoDB connected"))
+  .catch((err) => console.error("MongoDB error:", err));
+
 const PORT = process.env.PORT || 5000;
 
-if (process.env.NODE_ENV !== 'production') {
+if (process.env.NODE_ENV !== "production") {
   app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
 }
 
-// Export for Vercel serverless
 export default app;
